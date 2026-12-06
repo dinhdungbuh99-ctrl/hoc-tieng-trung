@@ -3340,9 +3340,10 @@ function openMore(id) {
 function openSelected() {
   var ids = $all('.sug').filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
   if (!ids.length) return toast(LT('未选择', 'Nothing selected', 'Chưa chọn nghĩa nào'));
-  toast('…');
+  var done = holdToast(LT('正在打开…', 'Opening…', 'Đang mở ' + ids.length + ' nghĩa…'));
   call('openSenses', JSON.stringify(ids)).then(function () { return load(true); })
-    .then(function () { toast(LT('已打开 ' + ids.length + ' 个', ids.length + ' opened', 'Đã mở ' + ids.length + ' nghĩa')); });
+    .then(function () { done(LT('已打开 ' + ids.length + ' 个', ids.length + ' opened', '✓ Đã mở ' + ids.length + ' nghĩa')); })
+    .catch(function (e) { done(LT('失败：', 'Failed: ', 'Chưa mở được: ') + (e && e.message || e), 6000); });
 }
 
 // ------------------------------------------------------------------ REVIEW
@@ -4560,17 +4561,47 @@ function openWord(wid, opt) {
   });
 }
 /** "Already know": the sense opens with cards that start as reviewed (first check in 2–5 weeks), not as new cards. */
+/** A toast that stays until the job is done; returns a function to finish it with a message. */
+function holdToast(msg) {
+  var t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  return function (end, ms) { t.textContent = end; setTimeout(function () { t.remove(); }, ms || 2600); };
+}
 function knowSenses(ids) {
   if (!ids.length) return toast(LT('未选择', 'Nothing selected', 'Chưa chọn nghĩa nào'));
-  if (!confirmTwice('know' + ids.join(), LT('再按一次确认：' + ids.length + ' 个已会', 'Tap again: mark ' + ids.length + ' as known', 'Bấm lần nữa để xác nhận ' + ids.length + ' nghĩa đã biết'))) return;
-  toast('…');
-  return call('markKnown', JSON.stringify(ids)).then(function () { return load(true); })
-    .then(function () { toast(LT('已标记 ' + ids.length + ' 个', ids.length + ' marked as known', 'Đã đánh dấu ' + ids.length + ' nghĩa đã biết — sẽ kiểm tra lại sau vài tuần')); });
+  if (!window.confirm(LT('确认：' + ids.length + ' 个义项已会？', 'Mark ' + ids.length + ' meanings as already known?',
+    'Đánh dấu ' + ids.length + ' nghĩa là đã biết? App sẽ hỏi lại chúng sau 2–5 tuần.'))) return;
+  // show the result at once; the server copy follows (and the next load replaces these local cards)
+  var core = APP.core, today = APP.db.today, now = Date.now();
+  ids.forEach(function (id) {
+    var s = core.senseById[id]; if (!s) return;
+    if (!s.open) s.open = today;
+    core.known[s.han] = true;
+    core.senseTypes.forEach(function (tp, k) {
+      var cid = id + '-' + tp; if (core.cardById[cid]) return;
+      var days = 14 + Math.floor(Math.random() * 22) + k * 3;
+      var c = { id: cid, item: id, type: tp, state: 'Review', step: 0, due: new Date(now + days * 864e5).toISOString(), s: days, d: 5,
+        reps: 1, lapses: 0, last: new Date(now).toISOString(), susp: false };
+      APP.db.cards.push(c); core.cardById[cid] = c; (core.cardsByItem[id] = core.cardsByItem[id] || []).push(c);
+    });
+  });
+  render(APP.view);
+  var done = holdToast(LT('正在保存 ' + ids.length + ' 个…', 'Saving ' + ids.length + '…', 'Đang lưu ' + ids.length + ' nghĩa…'));
+  return call('markKnown', JSON.stringify(ids)).then(function () {
+    done(LT('已标记 ' + ids.length + ' 个', ids.length + ' marked as known', '✓ Đã lưu ' + ids.length + ' nghĩa đã biết'), 3000);
+    load(true);
+  }).catch(function (e) {
+    done(LT('保存失败：', 'Not saved: ', 'Chưa lưu được: ') + (e && e.message || e), 6000);
+    load(true);
+  });
 }
 function knowSelected() { knowSenses($all('.sug').filter(function (x) { return x.checked; }).map(function (x) { return x.value; })); }
 function knowOne(id) { knowSenses([id]); }
 function openOne(id) {
-  call('openSenses', JSON.stringify([id])).then(function () { return load(true); }).then(function () { toast(LT('已打开', 'Opened', 'Đã mở nghĩa, thẻ mới vào hàng đợi')); });
+  var done = holdToast(LT('正在打开…', 'Opening…', 'Đang mở nghĩa…'));
+  call('openSenses', JSON.stringify([id])).then(function () { return load(true); }).then(function () { done(LT('已打开', 'Opened', '✓ Đã mở nghĩa, thẻ mới vào hàng đợi')); })
+    .catch(function (e) { done(LT('失败：', 'Failed: ', 'Chưa mở được: ') + (e && e.message || e), 6000); });
 }
 function toggleSuspend(sid) {
   var cards = APP.core.cardsByItem[sid] || [];
