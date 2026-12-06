@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>麦克风测试 · Mic test</title>
+<style>
+  :root { --bg:#0A0B0E; --card:#12141A; --in:#1A1D24; --tx:#F8FAFC; --mu:#94A3B8; --ok:#10B981; --mid:#FDA600; --bad:#F43F5E; --acc:#FF7A1A; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:16px/1.5 system-ui, -apple-system, "Noto Sans SC", sans-serif; padding:16px 14px 80px; }
+  h1 { font-size:20px; margin:4px 0 4px; }
+  .sub { color:var(--mu); font-size:13px; margin-bottom:14px; }
+  .card { background:var(--card); border-radius:16px; padding:14px; margin:12px 0; }
+  .card h2 { font-size:16px; margin:0 0 4px; }
+  .hint { color:var(--mu); font-size:13px; margin:0 0 10px; }
+  button { touch-action:manipulation; border:0; border-radius:999px; padding:12px 18px; font-size:15px; font-weight:600; color:#111; background:linear-gradient(90deg,#FF5E00,#FFA800); margin:4px 6px 4px 0; }
+  button.sec { background:var(--in); color:var(--tx); }
+  button:disabled { opacity:.45; }
+  .zh { font-family:"Noto Serif SC", serif; font-size:24px; margin:6px 0; }
+  .row { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+  .res { background:var(--in); border-radius:12px; padding:10px; margin-top:8px; font-size:14px; white-space:pre-wrap; word-break:break-word; }
+  .pill { display:inline-block; border-radius:999px; padding:2px 10px; font-size:13px; font-weight:600; }
+  .p-ok { background:rgba(16,185,129,.18); color:var(--ok); }
+  .p-mid { background:rgba(253,166,0,.18); color:var(--mid); }
+  .p-bad { background:rgba(244,63,94,.18); color:var(--bad); }
+  .muted { color:var(--mu); }
+  audio { width:100%; margin-top:8px; }
+  .live { color:var(--acc); }
+</style>
+</head>
+<body>
+<h1>麦克风测试 · Mic test</h1>
+<div class="sub">Bước 5.1 — thử ghi âm và nhận dạng giọng nói trên điện thoại này. Làm lần lượt 4 phần rồi bấm "Gửi kết quả" ở cuối.</div>
+
+<div class="card">
+  <h2>1 · 录音 Recording</h2>
+  <p class="hint">Bấm ghi, nói một câu bất kỳ trong 5 giây, rồi nghe lại. Lần đầu Chrome sẽ hỏi quyền micro — chọn Cho phép.</p>
+  <div class="row"><button id="t1btn">● 录 5 秒 Record 5 s</button></div>
+  <div id="t1out" class="res muted">—</div>
+  <audio id="t1audio" controls hidden></audio>
+</div>
+
+<div class="card">
+  <h2>2 · 识别 Speech recognition</h2>
+  <p class="hint">Đọc to câu bên dưới với tốc độ bình thường. Máy nhận dạng xong sẽ hiện chữ nó nghe được và % khớp. Làm đủ 10 câu (đọc sai thì bấm thử lại).</p>
+  <div class="row"><span id="t2idx" class="muted">1 / 10</span></div>
+  <div id="t2zh" class="zh"></div>
+  <div class="row">
+    <button id="t2btn">🎙 说 Speak</button>
+    <button id="t2next" class="sec">下一句 Next →</button>
+  </div>
+  <div id="t2out" class="res muted">—</div>
+  <div id="t2sum" class="res muted" hidden></div>
+</div>
+
+<div class="card">
+  <h2>3 · 同时 Record + recognise together</h2>
+  <p class="hint">Bấm, đọc câu "我听不太清楚，你能再说一遍吗？". Phần này kiểm tra máy có vừa ghi âm vừa nhận dạng cùng lúc được không.</p>
+  <div class="row"><button id="t3btn">🎙 同时测试 Both at once</button></div>
+  <div id="t3out" class="res muted">—</div>
+  <audio id="t3audio" controls hidden></audio>
+</div>
+
+<div class="card">
+  <h2>4 · 朗读 Voice</h2>
+  <p class="hint">Nghe giọng đọc tiếng Trung của máy ở 3 tốc độ.</p>
+  <div class="row">
+    <button class="sec" data-rate="0.75">0.75×</button>
+    <button class="sec" data-rate="1">1.0×</button>
+    <button class="sec" data-rate="1.15">1.15×</button>
+  </div>
+  <div id="t4out" class="res muted">—</div>
+</div>
+
+<div class="card">
+  <h2>发送 Send results</h2>
+  <p class="hint">Gửi kết quả vào tab CHẨN ĐOÁN để Claude đọc. Không gửi file ghi âm, chỉ gửi số liệu và chữ máy nghe được.</p>
+  <button id="sendBtn">发送 Send</button>
+  <div id="sendOut" class="res muted" hidden></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var R = { t1: null, t2: [], t3: null, t4: null };
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var SENTS = [
+    '我今天早上七点起床。', '你下午有时间吗？', '这个会议改到明天了。', '请把文件发给我。',
+    '我们一起去吃午饭吧。', '外面下雨了，别忘了带伞。', '这件衣服有点儿贵。',
+    '我听不太清楚，你能再说一遍吗？', '老板让我明天交报告。', '周末我想在家休息。'
+  ];
+  var T3 = '我听不太清楚，你能再说一遍吗？';
+
+  // ---------- helpers
+  var DIG = { '0': '零', '1': '一', '2': '二', '3': '三', '4': '四', '5': '五', '6': '六', '7': '七', '8': '八', '9': '九' };
+  function norm(s) {
+    return String(s || '').replace(/[0-9]/g, function (d) { return DIG[d]; })
+      .replace(/[​-‏﻿]/g, '')
+      .replace(/[^一-鿿]/g, '');
+  }
+  function lcs(a, b) {
+    var m = a.length, n = b.length, prev = new Array(n + 1).fill(0), cur;
+    for (var i = 1; i <= m; i++) {
+      cur = new Array(n + 1).fill(0);
+      for (var j = 1; j <= n; j++) cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
+      prev = cur;
+    }
+    return prev[n];
+  }
+  function score(target, heard) {
+    var t = norm(target), h = norm(heard);
+    if (!t.length) return 0;
+    var l = lcs(t, h);
+    // penalise extra characters too, so a longer wrong sentence cannot score 100
+    return Math.round(100 * (2 * l) / (t.length + h.length || 1));
+  }
+  function pill(p) {
+    var c = p >= 90 ? 'p-ok' : p >= 70 ? 'p-mid' : 'p-bad';
+    return '<span class="pill ' + c + '">' + p + '%</span>';
+  }
+  function err(e) { return (e && (e.name || e.error || e.message)) || String(e); }
+  function pickMime() {
+    var list = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
+    for (var i = 0; i < list.length; i++) if (MediaRecorder.isTypeSupported(list[i])) return list[i];
+    return '';
+  }
+
+  // recognise once; resolves {text, alts, conf, ms, error}
+  function recognise(onInterim) {
+    return new Promise(function (resolve) {
+      if (!SR) { resolve({ error: 'NO_SPEECH_API' }); return; }
+      var rec = new SR(), t0 = Date.now(), done = false, best = null, firstSound = 0;
+      rec.lang = 'zh-CN'; rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = false;
+      rec.onsoundstart = function () { firstSound = Date.now() - t0; };
+      rec.onresult = function (ev) {
+        var r = ev.results[ev.results.length - 1];
+        if (r.isFinal) {
+          var alts = [];
+          for (var k = 0; k < r.length; k++) alts.push(r[k].transcript);
+          best = { text: r[0].transcript, alts: alts, conf: Math.round((r[0].confidence || 0) * 100) / 100 };
+        } else if (onInterim) onInterim(r[0].transcript);
+      };
+      rec.onerror = function (e) { if (!done) { done = true; resolve({ error: e.error || 'error', ms: Date.now() - t0 }); } };
+      rec.onend = function () {
+        if (done) return; done = true;
+        if (best) { best.ms = Date.now() - t0; best.sound = firstSound; resolve(best); }
+        else resolve({ error: 'no-result', ms: Date.now() - t0 });
+      };
+      try { rec.start(); } catch (e) { done = true; resolve({ error: err(e) }); }
+    });
+  }
+
+  // ---------- 1. recording
+  $('t1btn').onclick = function () {
+    var btn = this, out = $('t1out'), au = $('t1audio');
+    btn.disabled = true; out.className = 'res'; out.textContent = 'Đang xin quyền micro…';
+    var t0 = Date.now();
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      var mime = pickMime(), chunks = [], mr;
+      try { mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+      catch (e) { throw e; }
+      mr.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      mr.onstop = function () {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        var blob = new Blob(chunks, { type: mr.mimeType || mime });
+        au.src = URL.createObjectURL(blob); au.hidden = false;
+        R.t1 = { ok: blob.size > 0, mime: mr.mimeType || mime, kb: Math.round(blob.size / 1024), permMs: permMs };
+        out.textContent = (blob.size > 0 ? '✓ Ghi được. ' : '✗ File rỗng. ') + 'Định dạng: ' + (mr.mimeType || mime || '?') +
+          ', ' + R.t1.kb + ' KB. Bấm ▶ để nghe lại.';
+        btn.disabled = false;
+      };
+      var permMs = Date.now() - t0;
+      mr.start();
+      var left = 5; out.innerHTML = '<span class="live">● Đang ghi… ' + left + '</span>';
+      var iv = setInterval(function () {
+        left--; if (left > 0) { out.innerHTML = '<span class="live">● Đang ghi… ' + left + '</span>'; return; }
+        clearInterval(iv); mr.stop();
+      }, 1000);
+    }).catch(function (e) {
+      R.t1 = { ok: false, error: err(e) };
+      out.textContent = '✗ Không mở được micro: ' + err(e); btn.disabled = false;
+    });
+  };
+
+  // ---------- 2. recognition
+  var idx = 0;
+  function showSent() { $('t2idx').textContent = (idx + 1) + ' / ' + SENTS.length; $('t2zh').textContent = SENTS[idx]; }
+  showSent();
+  if (!SR) { $('t2out').textContent = '✗ Trình duyệt này không có nhận dạng giọng nói.'; $('t2btn').disabled = true; $('t3btn').disabled = true; }
+  $('t2btn').onclick = function () {
+    var btn = this, out = $('t2out'), target = SENTS[idx];
+    btn.disabled = true; out.className = 'res'; out.innerHTML = '<span class="live">🎙 Đang nghe… đọc câu trên</span>';
+    recognise(function (tmp) { out.innerHTML = '<span class="live">🎙 ' + tmp + '</span>'; }).then(function (r) {
+      btn.disabled = false;
+      var rec = { i: idx + 1, target: target };
+      if (r.error) {
+        rec.error = r.error; rec.ms = r.ms;
+        out.textContent = '✗ Lỗi: ' + r.error + (r.error === 'not-allowed' ? ' (chưa cho quyền micro)' : r.error === 'network' ? ' (cần mạng)' : '');
+      } else {
+        rec.heard = r.text; rec.alts = r.alts; rec.conf = r.conf; rec.ms = r.ms; rec.pct = score(target, r.text);
+        out.innerHTML = 'Máy nghe: <b>' + r.text + '</b>  ' + pill(rec.pct) +
+          '\n<span class="muted">Độ tin cậy ' + r.conf + ' · ' + (r.ms / 1000).toFixed(1) + ' s' +
+          (r.alts.length > 1 ? ' · khác: ' + r.alts.slice(1).join(' / ') : '') + '</span>';
+      }
+      // keep the latest attempt per sentence, but count attempts
+      var prev = R.t2.filter(function (x) { return x.i === rec.i; })[0];
+      rec.tries = prev ? prev.tries + 1 : 1;
+      R.t2 = R.t2.filter(function (x) { return x.i !== rec.i; }).concat([rec]);
+      summary();
+    });
+  };
+  $('t2next').onclick = function () { idx = (idx + 1) % SENTS.length; showSent(); $('t2out').className = 'res muted'; $('t2out').textContent = '—'; };
+  function summary() {
+    var good = R.t2.filter(function (x) { return x.pct >= 90; }).length;
+    var s = $('t2sum'); s.hidden = false; s.className = 'res';
+    s.textContent = 'Đã thử ' + R.t2.length + '/10 câu · khớp ≥ 90%: ' + good + ' câu';
+  }
+
+  // ---------- 3. both at once
+  $('t3btn').onclick = function () {
+    var btn = this, out = $('t3out'), au = $('t3audio');
+    btn.disabled = true; out.className = 'res'; out.textContent = 'Đang mở micro…';
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      var mime = pickMime(), chunks = [], mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      mr.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      var stopped = new Promise(function (res) { mr.onstop = res; });
+      mr.start(250);
+      out.innerHTML = '<span class="live">🎙 Đang ghi + nghe… đọc: ' + T3 + '</span>';
+      recognise(function (tmp) { out.innerHTML = '<span class="live">🎙 ' + tmp + '</span>'; }).then(function (r) {
+        setTimeout(function () { try { mr.stop(); } catch (e) {} }, 300);
+        stopped.then(function () {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          var blob = new Blob(chunks, { type: mr.mimeType || mime });
+          var recOk = !r.error, pct = recOk ? score(T3, r.text) : 0;
+          R.t3 = { recOk: recOk, error: r.error || '', heard: r.text || '', pct: pct, kb: Math.round(blob.size / 1024) };
+          if (blob.size) { au.src = URL.createObjectURL(blob); au.hidden = false; }
+          out.innerHTML = (recOk ? '✓ Nhận dạng: <b>' + r.text + '</b> ' + pill(pct) : '✗ Nhận dạng lỗi: ' + r.error) +
+            '\n' + (blob.size > 2048 ? '✓ Ghi âm: ' + R.t3.kb + ' KB — bấm ▶ nghe xem có tiếng không.' : '✗ Ghi âm rỗng (' + R.t3.kb + ' KB).');
+          btn.disabled = false;
+        });
+      });
+    }).catch(function (e) { R.t3 = { error: err(e) }; out.textContent = '✗ ' + err(e); btn.disabled = false; });
+  };
+
+  // ---------- 4. voice
+  function zhVoices() { return (speechSynthesis.getVoices() || []).filter(function (v) { return /^zh|cmn/i.test(v.lang); }); }
+  function voiceInfo() {
+    var vs = zhVoices();
+    R.t4 = { count: vs.length, voices: vs.map(function (v) { return v.name + ' (' + v.lang + (v.localService ? ', offline' : '') + ')'; }).slice(0, 6) };
+    $('t4out').className = 'res';
+    $('t4out').textContent = vs.length ? 'Giọng tiếng Trung: ' + R.t4.voices.join('; ') : 'Không thấy giọng tiếng Trung.';
+  }
+  if (window.speechSynthesis) { speechSynthesis.onvoiceschanged = voiceInfo; setTimeout(voiceInfo, 600); }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-rate]'), function (b) {
+    b.onclick = function () {
+      if (!window.speechSynthesis) return;
+      speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance('我听不太清楚，你能再说一遍吗？'), vs = zhVoices();
+      u.lang = 'zh-CN'; u.rate = parseFloat(b.getAttribute('data-rate'));
+      var cn = vs.filter(function (v) { return /zh[-_]CN/i.test(v.lang); })[0] || vs[0];
+      if (cn) u.voice = cn;
+      speechSynthesis.speak(u);
+    };
+  });
+
+  // ---------- send
+  $('sendBtn').onclick = function () {
+    var out = $('sendOut'), btn = this, api = null;
+    try { api = JSON.parse(localStorage.getItem('htt_api_v1') || 'null'); } catch (e) {}
+    var now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    var good = R.t2.filter(function (x) { return x.pct >= 90; }).length;
+    var head = 'T1 ' + (R.t1 ? (R.t1.ok ? 'OK ' + R.t1.mime : 'FAIL ' + (R.t1.error || '')) : 'chưa làm') +
+      ' | T2 ' + good + '/' + R.t2.length + ' câu ≥90%' +
+      ' | T3 ' + (R.t3 ? (R.t3.recOk ? 'rec ' + R.t3.pct + '%' : 'rec FAIL ' + R.t3.error) + ', ghi ' + R.t3.kb + ' KB' : 'chưa làm') +
+      ' | T4 ' + (R.t4 ? R.t4.count + ' giọng' : '?');
+    var items = [[now, 'MIC_TEST', head, 'mic-test']];
+    R.t2.slice().sort(function (a, b) { return a.i - b.i; }).forEach(function (x) {
+      items.push([now, 'MIC_T2', JSON.stringify(x).slice(0, 900), 'mic-test']);
+    });
+    if (R.t3) items.push([now, 'MIC_T3', JSON.stringify(R.t3).slice(0, 900), 'mic-test']);
+    if (R.t4) items.push([now, 'MIC_T4', JSON.stringify(R.t4).slice(0, 900), 'mic-test']);
+    var info = { ua: navigator.userAgent, w: screen.width, h: screen.height, dpr: devicePixelRatio, t1: R.t1 };
+    out.hidden = false; out.className = 'res';
+    if (!api || !api.url || !api.key) {
+      out.textContent = 'Máy này chưa kết nối app nên không gửi tự động được. Hãy chụp màn hình phần này gửi cho Claude:\n\n' + head;
+      return;
+    }
+    btn.disabled = true; out.textContent = 'Đang gửi…';
+    fetch(api.url, {
+      method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ fn: 'saveDiagnostics', args: [JSON.stringify({ items: items, info: info })], key: api.key })
+    }).then(function (r) { return r.text(); }).then(function (t) {
+      btn.disabled = false;
+      out.textContent = /"ok"\s*:\s*true/.test(t) ? '✓ Đã gửi ' + items.length + ' dòng. Báo Claude là xong nhé.\n\n' + head : '✗ Gửi lỗi: ' + t.slice(0, 200);
+    }).catch(function (e) { btn.disabled = false; out.textContent = '✗ Gửi lỗi: ' + err(e); });
+  };
+})();
+</script>
+</body>
+</html>
