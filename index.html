@@ -2365,7 +2365,11 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     Object.keys(this.sensesByWord).forEach(function (k) {
       self.sensesByWord[k].sort(function (a, b) { return (a.ord || 0) - (b.ord || 0); });
     });
-    db.sentences.forEach(function (q) { self.sentenceById[q.id] = q; });
+    db.sentences.forEach(function (q) {
+      self.sentenceById[q.id] = q;
+      // the sentence track reads exz/exp/exv, as on a sense's example
+      q.exz = q.zh; q.exp = q.py; q.exv = q.vi; q.han = q.han || ''; q.ws = q.ws || '';
+    });
     db.cards.forEach(function (c) {
       self.cardById[c.id] = c;
       (self.cardsByItem[c.item] = self.cardsByItem[c.item] || []).push(c);
@@ -2384,6 +2388,7 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     // the server creates sentence cards from version 2.2 on; with an older Code.gs the track stays off
     var ver = String(db.version || '0').split('.').map(Number);
     if (ver[0] < 2 || (ver[0] === 2 && (ver[1] || 0) < 2)) this.trackTypes = [];
+    this.phrasesOn = ver[0] > 2 || (ver[0] === 2 && (ver[1] || 0) >= 3);   // R1 on CÂU phrases needs Code.gs 2.3
     // words you know = words with at least one opened sense
     this.known = {};
     db.senses.forEach(function (s) { if (s.open) self.known[s.han] = true; });
@@ -2475,6 +2480,8 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     if (c.susp) return false;
     var s = this.senseById[c.item];
     if (s && TRACK[c.type]) return this.trackTypes.indexOf(c.type) >= 0 && this.sentLen(s) >= 6;
+    var q0 = this.sentenceById[c.item];
+    if (q0 && TRACK[c.type]) return this.trackTypes.indexOf(c.type) >= 0 && !!q0.zh;
     if (s) {
       // V3 = dictation of the example sentence: only when it is long enough to give context (6+ Chinese characters)
       if (c.type === 'V3' && (String(s.exz || '').match(/[\u3400-\u9fff]/g) || []).length < 6) return false;
@@ -2688,6 +2695,19 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
         if (self.isLearn(d1)) return;
         seen[s.id + '#s'] = true; r1Left--;
         out.push(self.virtualCard(s.id, 'R1', now));
+      });
+    }
+    // phrases from CÂU (giao tiếp): straight to R1, a few a day, before the example sentences
+    if (on.indexOf('R1') >= 0 && this.phrasesOn) {
+      var pLeft = Math.min(Math.max(0, left), this.num('moi_cau_giao_tiep_moi_ngay', 2) + Math.floor((this.sentExtra || 0) / 5));
+      var pIntro = 0;
+      this.db.newToday.concat(Object.keys(this.sessionNew)).forEach(function (cid) { if (/^C\d+-R1$/.test(cid)) pIntro++; });
+      pLeft = Math.max(0, pLeft - pIntro);
+      this.db.sentences.forEach(function (q) {
+        if (pLeft <= 0 || !q.zh || q.mode !== 'Nhại theo' || seen[q.id + '#s']) return;
+        if ((self.cardsByItem[q.id] || []).some(function (c) { return TRACK[c.type]; })) return;
+        seen[q.id + '#s'] = true; pLeft--; left--;
+        out.push(self.virtualCard(q.id, 'R1', now));
       });
     }
     if (on.indexOf('D1') < 0) return res;
@@ -3100,6 +3120,7 @@ function load(keepView) {
     APP.fromCache = false;
     applyDb(db, mode);
     syncLabel(APP.pending.length ? '⏳ ' + APP.pending.length : '✓');
+    autoOpenDaily();
   }).catch(function (e) {
     var msg = e && e.message || String(e);
     if (msg === 'AUTH' || msg === 'NO_API') return;
@@ -3116,8 +3137,8 @@ function applyDb(db, mode) {
     // reviews not yet sent: apply them unless the server already holds a newer review of the card (another device)
     saved.forEach(function (p) {
       var c = core.cardById[p.cardId];
-      var mv = !c && String(p.cardId).match(/^(S\d+)-(D1|R1)$/);
-      if (mv && core.senseById[mv[1]]) { c = core.virtualCard(mv[1], mv[2]); core.adopt(c); }
+      var mv = !c && String(p.cardId).match(/^([SC]\d+)-(D1|R1)$/);
+      if (mv && (core.senseById[mv[1]] || core.sentenceById[mv[1]])) { c = core.virtualCard(mv[1], mv[2]); core.adopt(c); }
       if (!c) return;
       if (c.last && p.card.last && new Date(c.last) > new Date(p.card.last)) return;
       Object.keys(p.card).forEach(function (k) { c[k] = p.card[k]; });
@@ -3885,6 +3906,25 @@ function sentExtraToday() {
   var x = store(SENT_EXTRA_KEY) || {};
   return APP.db && x.day === APP.db.today ? (x.n || 0) : 0;
 }
+/** Once a day: let the server open new senses up to the daily limit (keeping 2 for words met in dictation sentences). */
+var AUTO_OPEN_KEY = 'htt_auto_open';
+function autoOpenDaily() {
+  var core = APP.core, db = APP.db;
+  if (!core || !db || !core.phrasesOn || store(AUTO_OPEN_KEY) === db.today || APP.autoOpening) return;
+  var limit = Math.max(0, core.num('moi_nghia_moi_ngay', 10) - 2);
+  if (!limit) return;
+  var ids = core.pacing().candidates.map(function (s) { return s.id; });
+  if (!ids.length) { store(AUTO_OPEN_KEY, db.today); return; }
+  APP.autoOpening = true;
+  call('autoOpen', JSON.stringify({ ids: ids, limit: limit })).then(function (r) {
+    APP.autoOpening = false;
+    store(AUTO_OPEN_KEY, db.today);
+    if (r && r.opened && r.opened.length) {
+      toast(LT('今天新开 ' + r.opened.length + ' 个义项', r.opened.length + ' new meanings opened for today', 'Hôm nay đã mở ' + r.opened.length + ' nghĩa mới'), 3000);
+      load(true);
+    }
+  }).catch(function () { APP.autoOpening = false; });
+}
 function moreSentences() {
   var n = sentExtraToday() + 5;
   store(SENT_EXTRA_KEY, { day: APP.db.today, n: n });
@@ -3942,6 +3982,14 @@ function gradeD1(typed, expected) {
 /** Back of a sentence card: the sentence first, then the new words in it, then the word card it came from. */
 function sentBack(c, it) {
   var core = APP.core;
+  if (!core.senseById[c.item]) {      // a phrase from CÂU
+    var hp = '<div class="answer"><div class="zh" style="font-size:24px;line-height:1.5">' + esc(it.zh) + ' ' + spk(it.zh) + '</div>' +
+      '<div>' + py(it.py, true) + '</div><div class="mean">' + vt(it.vi) + '</div>' +
+      (it.note ? '<div class="small muted" style="margin-top:6px">' + esc(it.note) + '</div>' : '') + recRow() +
+      '<div class="row small" style="margin-top:6px;gap:4px"><button class="btn ghost" onclick="reportModal()">' + L('报错', 'Report', 'Báo sai') + '</button>' +
+      '<button class="btn ghost" onclick="suspendCur()">' + L('暂停', 'Suspend', 'Tạm dừng thẻ') + '</button></div>';
+    return hp + '</div>';
+  }
   var h = '<div class="answer"><div class="zh" style="font-size:24px;line-height:1.5">' + highlight(it.exz, it.han) + ' ' + spk(it.exz) + '</div>' +
     '<div>' + py(it.exp, true) + '</div><div class="mean">' + vt(it.exv) + '</div>';
   var unk = c._unknown || core.unknownIn(it);
@@ -3964,7 +4012,9 @@ function parallelOpen(c) {
   var unk = (c._unknown || core.unknownIn(s)).filter(function (t) { return t.charAt(0) !== '?'; });
   if (!unk.length) return;
   var today = APP.db.today;
-  var openedToday = APP.db.senses.filter(function (x) { return String(x.open).slice(0, 10) === today; }).length;
+  var openedToday = APP.db.senses.filter(function (x) {
+    return String(x.open).slice(0, 10) === today && (core.cardsByItem[x.id] || []).some(function (c) { return c.state !== 'Review' || c.reps > 1; });
+  }).length;
   if (openedToday >= core.num('moi_nghia_moi_ngay', 8)) return;
   var sn = null;
   if (unk[0] === s.han && !s.open) sn = s;
