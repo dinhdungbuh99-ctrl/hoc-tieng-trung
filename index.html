@@ -3278,6 +3278,14 @@ function viewToday() {
     db.today.slice(8, 10) + '/' + db.today.slice(5, 7) + '</div></div>' +
     (sk ? '<span class="streak" data-vi="Học liên tục ' + sk + ' ngày">🔥 连续 ' + (sk >= 7 ? '7+' : sk) + ' 天</span>' : '') + '</div>';
 
+  // the page is newer than Code.gs: say so, since features stay off until the server is updated
+  var NEED_SERVER = '2.3.0', sv = String(db.version || '0');
+  var older = function (a, b) { a = a.split('.').map(Number); b = b.split('.').map(Number);
+    for (var i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0); } return false; };
+  if (older(sv, NEED_SERVER)) h += '<div class="card" style="border:1px solid var(--orange)"><b>⚠ ' +
+    esc(LT('服务器需要更新', 'Server needs updating', 'Máy chủ (Code.gs) cần cập nhật')) + '</b><div class="small">' +
+    esc('Máy chủ đang chạy bản ' + sv + ', giao diện cần bản ' + NEED_SERVER + '. Tự mở từ mới mỗi sáng và thẻ câu giao tiếp chỉ chạy sau khi dán Code.txt ' +
+      NEED_SERVER + ' vào Apps Script và tạo Phiên bản mới cho bản triển khai "Cổng dữ liệu".') + '</div></div>';
   // hero: the single main action
   h += '<div class="hero"><div class="lab">' + L('待复习', 'Due now', 'Cần ôn') + '</div>' +
     '<div class="row" style="align-items:baseline;gap:8px"><span class="n">' + q.queue.length + '</span><span class="sub">' +
