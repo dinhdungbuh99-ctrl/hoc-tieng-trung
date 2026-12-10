@@ -2776,11 +2776,7 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
       var created = s.created ? new Date(s.created) : now;
       s._wait = Math.floor((now - created) / 864e5);
     });
-    cand.sort(function (a, b) {
-      return ((b._wait >= waitDays) - (a._wait >= waitDays)) || ((b.lesson ? 1 : 0) - (a.lesson ? 1 : 0)) ||
-        self.levelNum(a.lvl) - self.levelNum(b.lvl) ||
-        ((self.wordById[a.w] || {}).freq || 99999) - ((self.wordById[b.w] || {}).freq || 99999) || a.ord - b.ord;
-    });
+    cand = this.orderCandidates(cand);
     var lastOpen = this.db.senses.reduce(function (m, s) { return s.open && s.open > m ? s.open : m; }, '');
     var daysSinceOpen = lastOpen ? Math.floor((now - new Date(lastOpen)) / 864e5) : 999;
     var longWait = cand.filter(function (s) { return s._wait >= self.num('nhac_muc_cho_qua_ngay', 14); }).length;
@@ -2789,6 +2785,42 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
       goals: goals, current: current, suggestToday: suggestToday, candidates: cand.slice(0, 30),
       unopened: cand.length, daysSinceOpen: daysSinceOpen, longWait: longWait,
       remindNoNew: daysSinceOpen >= this.num('nhac_khong_mo_moi_ngay', 3) && cand.length > 0 };
+  };
+
+  /** Which senses to open first (chosen 11/12/2026):
+   *  A = words from the old sheet (taught or collected), HSK 2–4;  B = words added from the HSK 3.0 list, HSK 2–4;
+   *  mixed 5 A : 3 B a day; then C = the rest of the old sheet; then D = everything else.
+   *  A second meaning waits until a meaning of its word is open. Inside a group: lower HSK level, then more frequent words. */
+  Core.prototype.sourceGroup = function (s) {
+    var src = String(s.src || ''), lv = this.levelNum(s.lvl), self = this;
+    var old = /^Sheet cũ|Anki/.test(src);
+    var wordOpen = (this.sensesByWord[s.w] || []).some(function (x) { return x.open; });
+    if (s.ord > 1 && !wordOpen) return 'D';
+    if (old && lv <= 4) return 'A';
+    if ((/^HSK bổ sung/.test(src) || (/^Claude bổ sung/.test(src) && wordOpen)) && lv <= 4) return 'B';
+    if (old) return 'C';
+    return 'D';
+  };
+  Core.prototype.orderCandidates = function (cand) {
+    var self = this, g = { A: [], B: [], C: [], D: [] };
+    cand.forEach(function (s) { g[self.sourceGroup(s)].push(s); });
+    var by = function (a, b) {
+      return ((b.lesson ? 1 : 0) - (a.lesson ? 1 : 0)) || self.levelNum(a.lvl) - self.levelNum(b.lvl) ||
+        ((self.wordById[a.w] || {}).freq || 99999) - ((self.wordById[b.w] || {}).freq || 99999) || a.ord - b.ord;
+    };
+    Object.keys(g).forEach(function (k) { g[k].sort(by); });
+    var mix = [], a = 0, b = 0;
+    while (a < g.A.length || b < g.B.length) {
+      for (var i = 0; i < 5 && a < g.A.length; i++) mix.push(g.A[a++]);
+      for (var j = 0; j < 3 && b < g.B.length; j++) mix.push(g.B[b++]);
+    }
+    var all = mix.concat(g.C, g.D), out = [], later = [], seenW = {};
+    // one meaning per word among the first suggestions
+    all.forEach(function (s) {
+      if (out.length < 40 && seenW[s.w]) { later.push(s); return; }
+      seenW[s.w] = true; out.push(s);
+    });
+    return out.concat(later);
   };
 
   root.Core = Core;
