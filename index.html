@@ -3084,12 +3084,33 @@ function pickVoice() {
   zhVoice = vs.filter(function (v) { return /zh[-_]CN/i.test(v.lang); })[0] || vs.filter(function (v) { return /^zh/i.test(v.lang); })[0] || null;
 }
 if (window.speechSynthesis) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-function speak(text) {
+function speak(text) { tts(text, 0.85); }
+/** Speak with recovery: Chrome on Android can leave speech stuck (paused queue, a voice object gone stale after the
+ *  speech engine updates, audio still held after the microphone). If nothing starts within 1.5 s: cancel, resume and
+ *  try once more with the default voice; if that also fails, say so and note it in the diagnostics. */
+var TTS_SEQ = 0;
+function tts(text, rate) {
   if (!text || !window.speechSynthesis) return;
-  speechSynthesis.cancel();
-  var u = new SpeechSynthesisUtterance(text);
-  u.lang = 'zh-CN'; if (zhVoice) u.voice = zhVoice; u.rate = 0.85;
-  speechSynthesis.speak(u);
+  var ss = window.speechSynthesis, seq = ++TTS_SEQ;
+  try { ss.cancel(); } catch (e) {}
+  try { if (ss.paused) ss.resume(); } catch (e) {}
+  if (!zhVoice) pickVoice();
+  var go = function (attempt) {
+    if (seq !== TTS_SEQ) return;                     // a newer request replaced this one
+    var u = new SpeechSynthesisUtterance(text), started = false;
+    u.lang = 'zh-CN'; u.rate = rate || 0.85;
+    if (zhVoice && attempt === 0) u.voice = zhVoice;
+    u.onstart = function () { started = true; };
+    u.onerror = function (e) { if (e && e.error !== 'interrupted' && e.error !== 'canceled') diag('tts', (e.error || 'error') + ' · ' + text.slice(0, 12)); };
+    try { ss.speak(u); } catch (e) { diag('tts', 'speak-throw ' + (e.message || e)); }
+    setTimeout(function () {
+      if (started || seq !== TTS_SEQ) return;
+      if (attempt === 0) { try { ss.cancel(); ss.resume(); } catch (e) {} pickVoice(); go(1); return; }
+      diag('tts', 'no-start · voices=' + (ss.getVoices() || []).length + ' · ' + text.slice(0, 12));
+      toast(LT('无法播放语音', 'Speech did not play', 'Máy không phát được giọng đọc. Kiểm tra âm lượng phương tiện, hoặc đóng hẳn app rồi mở lại.'), 4000);
+    }, 1500);
+  };
+  setTimeout(function () { go(0); }, 60);
 }
 function playMedia(mid, fallbackText) {
   var m = APP.db.media[mid];
@@ -3891,13 +3912,7 @@ function overrideRight() {
   drawCard();
 }
 // ------------------------------------------------------------------ V3 sentence dictation
-function speakSlow(text) {
-  if (!text || !window.speechSynthesis) return;
-  speechSynthesis.cancel();
-  var u = new SpeechSynthesisUtterance(text);
-  u.lang = 'zh-CN'; if (zhVoice) u.voice = zhVoice; u.rate = 0.6;
-  speechSynthesis.speak(u);
-}
+function speakSlow(text) { tts(text, 0.6); }
 function dictChars(s) { return Array.from(String(s || '')).filter(function (ch) { return isCjk(ch) || /[0-9A-Za-z]/.test(ch); }); }
 /** Character alignment (longest common subsequence): which expected / typed characters match. */
 function gradeDictation(typed, expected) {
@@ -3978,13 +3993,7 @@ function rateFor(c) {
   if (!c.last || c.state === 'New' || core.isLearn(c)) return 0.75;
   return core.intervalDays(c) >= core.num('da_thuoc_khoang_on_ngay', 21) ? 1.1 : 0.95;
 }
-function speakAt(text, rate) {
-  if (!text || !window.speechSynthesis) return;
-  speechSynthesis.cancel();
-  var u = new SpeechSynthesisUtterance(text);
-  u.lang = 'zh-CN'; if (zhVoice) u.voice = zhVoice; u.rate = rate || 0.85;
-  speechSynthesis.speak(u);
-}
+function speakAt(text, rate) { tts(text, rate || 0.85); }
 function speedRow(c) {
   var r = rateFor(c);
   return '<div class="row" style="justify-content:center"><button class="spk big" onclick="speakAt(itemOf(APP.cur).exz, rateFor(APP.cur))" title="听">🔊</button>' +
