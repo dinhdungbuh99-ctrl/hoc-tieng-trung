@@ -3088,7 +3088,7 @@ function speak(text) { tts(text, 0.85); }
 /** Speak with recovery: Chrome on Android can leave speech stuck (paused queue, a voice object gone stale after the
  *  speech engine updates, audio still held after the microphone). If nothing starts within 1.5 s: cancel, resume and
  *  try once more with the default voice; if that also fails, say so and note it in the diagnostics. */
-var TTS_SEQ = 0;
+var TTS_SEQ = 0, TTS_ERR = '';
 function tts(text, rate) {
   if (!text || !window.speechSynthesis) return;
   var ss = window.speechSynthesis, seq = ++TTS_SEQ;
@@ -3098,16 +3098,18 @@ function tts(text, rate) {
   var go = function (attempt) {
     if (seq !== TTS_SEQ) return;                     // a newer request replaced this one
     var u = new SpeechSynthesisUtterance(text), started = false;
-    u.lang = 'zh-CN'; u.rate = rate || 0.85;
+    u.lang = 'zh-CN'; u.rate = rate || 0.85; TTS_ERR = '';
     if (zhVoice && attempt === 0) u.voice = zhVoice;
     u.onstart = function () { started = true; };
-    u.onerror = function (e) { if (e && e.error !== 'interrupted' && e.error !== 'canceled') diag('tts', (e.error || 'error') + ' · ' + text.slice(0, 12)); };
+    u.onerror = function (e) { if (e && e.error !== 'interrupted' && e.error !== 'canceled') { TTS_ERR = e.error || 'error'; diag('tts', TTS_ERR + ' · ' + text.slice(0, 12)); } };
     try { ss.speak(u); } catch (e) { diag('tts', 'speak-throw ' + (e.message || e)); }
     setTimeout(function () {
       if (started || seq !== TTS_SEQ) return;
       if (attempt === 0) { try { ss.cancel(); ss.resume(); } catch (e) {} pickVoice(); go(1); return; }
-      diag('tts', 'no-start · voices=' + (ss.getVoices() || []).length + ' · ' + text.slice(0, 12));
-      toast(LT('无法播放语音', 'Speech did not play', 'Máy không phát được giọng đọc. Kiểm tra âm lượng phương tiện, hoặc đóng hẳn app rồi mở lại.'), 4000);
+      var info = (TTS_ERR || 'không bắt đầu') + ' · ' + (ss.getVoices() || []).length + ' giọng · ' +
+        (zhVoice ? zhVoice.name : 'không có giọng zh') + (ss.speaking ? ' · đang nói' : '') + (ss.pending ? ' · đang chờ' : '');
+      diag('tts', 'no-start · ' + info + ' · ' + text.slice(0, 12));
+      toast(LT('无法播放语音', 'Speech did not play', 'Máy không phát được giọng đọc') + ' (' + info + ')', 6000);
     }, 1500);
   };
   setTimeout(function () { go(0); }, 60);
