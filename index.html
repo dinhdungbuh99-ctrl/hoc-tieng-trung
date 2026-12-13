@@ -4115,7 +4115,12 @@ function numToHan(str) {
 }
 function gradeD1(typed, expected) {
   // digits count as their Chinese numeral, and 两 / 二 are interchangeable (两点 = 2点, 二十 = 20)
-  var t = numToHan(typed), ea = Array.from(String(expected || '')), ta = Array.from(t);
+  // numbers may be read as a quantity (300 = 三百) or digit by digit (phone numbers, years): keep the reading that fits best
+  var D = '零一二三四五六七八九', ea = Array.from(String(expected || ''));
+  var digitWise = String(typed || '').replace(/[0-9]/g, function (d) { return ea.indexOf('〇') >= 0 && d === '0' ? '〇' : D[+d]; });
+  var t = numToHan(typed);
+  if (/[0-9]/.test(String(typed)) && gradeDictation(digitWise, expected).errors < gradeDictation(t, expected).errors) t = digitWise;
+  var ta = Array.from(t);
   if (ta.length === ea.length) ta = ta.map(function (ch, i) { return (ch === '二' && ea[i] === '两') || (ch === '两' && ea[i] === '二') ? ea[i] : ch; });
   else ta = ta.map(function (ch, i) { return ch === '二' && ea.indexOf('两') >= 0 && ea.indexOf('二') < 0 ? '两' : ch; });
   var k = gradeDictation(ta.join(''), expected);
