@@ -278,6 +278,9 @@ html.dark .seg { background: var(--field); }
 html.dark .seg button { color: var(--muted); }
 html.dark .seg button.on { background: var(--card); color: var(--orange); box-shadow: 0 0 0 1px var(--line2); }
 html.dark .hw-done { color: #34D399; }
+.script { display: flex; flex-direction: column; gap: 8px; text-align: left; width: 100%; }
+.sc-line { display: flex; gap: 10px; align-items: flex-start; }
+.sc-who { flex: none; min-width: 28px; padding: 2px 6px; border-radius: 999px; background: var(--chip, rgba(255,122,26,.15)); color: var(--orange, #FF7A1A); font-weight: 600; text-align: center; margin-top: 4px; }
 </style>
 
 </head>
@@ -2326,7 +2329,7 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
   var ST_NAME = ['New', 'Learning', 'Review', 'Relearning'];
   var SENSE_ORDER = ['V1', 'V2', 'V3', 'V4'];
   var SENT_ORDER = ['C1', 'C3', 'C2'];
-  var TRACK = { D1: 1, R1: 1 };          // sentence cards built on a sense's example: D1 nghe chép, R1 nhại theo
+  var TRACK = { D1: 1, R1: 1, L1: 1 };   // L1 nghe hiểu (exam listening clip, real audio)          // sentence cards built on a sense's example: D1 nghe chép, R1 nhại theo
   var HANRE = /[\u3400-\u9fff]/g;
   var REVIEWS_PER_DAILY_NEW_CARD = 12; // từ mô phỏng FSRS với tham số của bạn (22/11/2026)
 
@@ -2369,6 +2372,15 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
       self.sentenceById[q.id] = q;
       // the sentence track reads exz/exp/exv, as on a sense's example
       q.exz = q.zh; q.exp = q.py; q.exv = q.vi; q.han = q.han || ''; q.ws = q.ws || '';
+      // exam listening clip (Cách luyện "Nghe đề"): one line per speaker "男：…"; dictation checks the words without the labels
+      if (q.mode === 'Nghe đề' && q.zh) {
+        q.exam = true;
+        q.lines = String(q.zh).split(/\n+/).filter(String);
+        q.pyLines = String(q.py || '').split(/\n+/).filter(String);
+        var strip = function (l) { return String(l).replace(/^\s*[^\s：:]{1,6}[：:]\s*/, ''); };
+        q.exz = q.lines.map(strip).join('');
+        q.exp = q.pyLines.map(strip).join(' ');
+      }
     });
     db.cards.forEach(function (c) {
       self.cardById[c.id] = c;
@@ -2389,6 +2401,7 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     var ver = String(db.version || '0').split('.').map(Number);
     if (ver[0] < 2 || (ver[0] === 2 && (ver[1] || 0) < 2)) this.trackTypes = [];
     this.phrasesOn = ver[0] > 2 || (ver[0] === 2 && (ver[1] || 0) >= 3);   // R1 on CÂU phrases needs Code.gs 2.3
+    this.examOn = ver[0] > 2 || (ver[0] === 2 && (ver[1] || 0) >= 4);      // L1 + exam D1 need Code.gs 2.4
     // words you know = words with at least one opened sense
     this.known = {};
     db.senses.forEach(function (s) { if (s.open) self.known[s.han] = true; });
@@ -2481,6 +2494,7 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     var s = this.senseById[c.item];
     if (s && TRACK[c.type]) return this.trackTypes.indexOf(c.type) >= 0 && this.sentLen(s) >= 6;
     var q0 = this.sentenceById[c.item];
+    if (q0 && q0.exam && TRACK[c.type]) return this.examOn && !!q0.audio && (c.type === 'L1' || c.type === 'D1');
     if (q0 && TRACK[c.type]) return this.trackTypes.indexOf(c.type) >= 0 && !!q0.zh;
     if (s) {
       // V3 = dictation of the example sentence: only when it is long enough to give context (6+ Chinese characters)
@@ -2528,7 +2542,7 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     var self = this, items = {};
     this.db.newToday.concat(Object.keys(this.sessionNew)).forEach(function (cid) {
       var c = self.cardById[cid];
-      if (c && self.itemKind(c.item) === kind) items[c.item] = true;
+      if (c && !TRACK[c.type] && self.itemKind(c.item) === kind) items[c.item] = true;
     });
     return items;
   };
@@ -2693,7 +2707,7 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     var res = { cards: out, d1: 0, left: 0, pool: 0 };
     if (!on.length) return res;
     var introToday = 0;
-    this.db.newToday.concat(Object.keys(this.sessionNew)).forEach(function (cid) { if (/-D1$/.test(cid)) introToday++; });
+    this.db.newToday.concat(Object.keys(this.sessionNew)).forEach(function (cid) { if (/^S\d+-D1$/.test(cid)) introToday++; });
     var left = this.num('moi_cau_moi_ngay', 5) + (this.sentExtra || 0) - introToday;
     // R1: one per sentence, only after its dictation was learned on an earlier day
     if (on.indexOf('R1') >= 0) {
@@ -2719,6 +2733,29 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
         if ((self.cardsByItem[q.id] || []).some(function (c) { return TRACK[c.type]; })) return;
         seen[q.id + '#s'] = true; pLeft--; left--;
         out.push(self.virtualCard(q.id, 'R1', now));
+      });
+    }
+    // exam listening clips (Cách luyện "Nghe đề", real audio): L1 nghe hiểu first; D1 nghe chép on a later day once L1 is learned
+    if (this.examOn) {
+      var eLeft = this.num('moi_de_nghe_moi_ngay', 3) + Math.floor((this.sentExtra || 0) / 5);
+      this.db.newToday.concat(Object.keys(this.sessionNew)).forEach(function (cid) { if (/^C\d+-(L1|D1)$/.test(cid) && self.sentenceById[cid.split('-')[0]] && self.sentenceById[cid.split('-')[0]].exam) eLeft--; });
+      var maxD = this.num('de_nghe_chep_toi_da_chu', 40);
+      var exams = this.db.sentences.filter(function (q) { return q.exam && q.audio; });
+      exams.sort(function (a, b) { return String(a.lesson || '').localeCompare(String(b.lesson || '')) || String(a.id).localeCompare(String(b.id)); });
+      exams.forEach(function (q) {
+        if (eLeft <= 0 || seen[q.id + '#s']) return;
+        var cs = self.cardsByItem[q.id] || [], l1 = null, d1 = null;
+        cs.forEach(function (c) { if (c.type === 'L1') l1 = c; if (c.type === 'D1') d1 = c; });
+        if (!l1 || d1 || l1.susp || l1.state === 'New' || !l1.last || new Date(l1.last) >= ds || self.isLearn(l1)) return;
+        if (Array.from(q.exz).filter(function (ch) { return /[\u3400-\u9fff]/.test(ch); }).length > maxD) return;
+        seen[q.id + '#s'] = true; eLeft--;
+        out.push(self.virtualCard(q.id, 'D1', now));
+      });
+      exams.forEach(function (q) {
+        if (eLeft <= 0 || seen[q.id + '#s']) return;
+        if ((self.cardsByItem[q.id] || []).some(function (c) { return TRACK[c.type]; })) return;
+        seen[q.id + '#s'] = true; eLeft--;
+        out.push(self.virtualCard(q.id, 'L1', now));
       });
     }
     if (on.indexOf('D1') < 0) return res;
@@ -3125,14 +3162,21 @@ function tts(text, rate) {
   };
   setTimeout(function () { go(0); }, 60);
 }
-function playMedia(mid, fallbackText) {
+var AUDIO_EL = null;
+function playMedia(mid, fallbackText, rate) {
   var m = APP.db.media[mid];
-  if (!m) { speak(fallbackText); return; }
-  var go = function (url) { var a = new Audio(url); a.play().catch(function () { toast('Không phát được file âm thanh'); }); };
+  if (!m) { speakAt(fallbackText, rate); return; }
+  var go = function (url) {
+    try { if (AUDIO_EL) AUDIO_EL.pause(); } catch (e) {}
+    var a = AUDIO_EL = new Audio(url);
+    a.playbackRate = rate || 1;
+    try { a.preservesPitch = true; } catch (e) {}
+    a.play().catch(function () { toast(LT('无法播放录音', 'Audio did not play', 'Không phát được file âm thanh')); });
+  };
   if (APP.mediaCache[m.fileId]) return go(APP.mediaCache[m.fileId]);
   toast('…', 800);
   call('getMediaData', m.fileId).then(function (url) { APP.mediaCache[m.fileId] = url; go(url); })
-    .catch(function () { speak(fallbackText); });
+    .catch(function () { speakAt(fallbackText, rate); });
 }
 function spk(text, big) { return '<button class="spk' + (big ? ' big' : '') + '" data-say="' + esc(text) + '" title="听">🔊</button>'; }
 
@@ -3203,7 +3247,7 @@ function applyDb(db, mode) {
     // reviews not yet sent: apply them unless the server already holds a newer review of the card (another device)
     saved.forEach(function (p) {
       var c = core.cardById[p.cardId];
-      var mv = !c && String(p.cardId).match(/^([SC]\d+)-(D1|R1)$/);
+      var mv = !c && String(p.cardId).match(/^([SC]\d+)-(D1|R1|L1)$/);
       if (mv && (core.senseById[mv[1]] || core.sentenceById[mv[1]])) { c = core.virtualCard(mv[1], mv[2]); core.adopt(c); }
       if (!c) return;
       if (c.last && p.card.last && new Date(c.last) > new Date(p.card.last)) return;
@@ -3345,7 +3389,7 @@ function viewToday() {
     (sk ? '<span class="streak" data-vi="Học liên tục ' + sk + ' ngày">🔥 连续 ' + (sk >= 7 ? '7+' : sk) + ' 天</span>' : '') + '</div>';
 
   // the page is newer than Code.gs: say so, since features stay off until the server is updated
-  var NEED_SERVER = '2.3.0', sv = String(db.version || '0');
+  var NEED_SERVER = '2.4.0', sv = String(db.version || '0');
   var older = function (a, b) { a = a.split('.').map(Number); b = b.split('.').map(Number);
     for (var i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0); } return false; };
   if (older(sv, NEED_SERVER)) h += '<div class="card" style="border:1px solid var(--orange)"><b>⚠ ' +
@@ -3591,13 +3635,13 @@ function drawCard() {
     inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); checkAnswer(); } });
   }
   if (!APP.revealed && c.type === 'V3' && !APP.retry) speak(it.exz);
-  if (!APP.revealed && (c.type === 'D1' || c.type === 'R1') && !APP.autoSaid) { APP.autoSaid = true; speakAt(it.exz, rateFor(c)); }
+  if (!APP.revealed && APP.core.isTrack(c) && !APP.autoSaid) { APP.autoSaid = true; sayTrack(rateFor(c)); }
   if (!APP.revealed && c.type === 'V4') startHandwrite();
   if (!APP.revealed && c.type === 'C2') playMedia(it.audio, it.zh);
 }
 var TYPE_L = { V1: ['认字', 'Read', 'Nhìn chữ: gõ pinyin + chọn nghĩa'], V2: ['打字', 'Type', 'Nhìn nghĩa, gõ chữ Hán'], V3: ['听写句子', 'Sentence dictation', 'Nghe câu ví dụ, chép lại cả câu'], V4: ['手写', 'Handwrite', 'Nhìn nghĩa, viết tay chữ Hán'],
   C1: ['填空', 'Cloze', 'Điền chữ còn thiếu trong câu'], C2: ['跟读', 'Shadow', 'Nghe và nói theo'], C3: ['造句', 'Produce', 'Đặt câu'],
-  D1: ['听写', 'Dictation', 'Nghe chép câu'], R1: ['跟读', 'Shadow', 'Nghe rồi nói theo'] };
+  D1: ['听写', 'Dictation', 'Nghe chép câu'], R1: ['跟读', 'Shadow', 'Nghe rồi nói theo'], L1: ['听懂', 'Listen', 'Nghe hiểu đoạn đề thi'] };
 function typeLabel(t, plain) { var x = TYPE_L[t]; if (!x) return t; return plain ? x[2] : L(x[0], x[1], x[2]); }
 function answerBox(ph, zh) {
   return '<div style="margin-top:14px;width:100%"><input id="ans" class="' + (zh ? 'zh ans-zh' : 'ans-py') + '" ' + (zh ? 'lang="zh-CN"' : 'autocapitalize="off" spellcheck="false"') +
@@ -3634,8 +3678,11 @@ function front(c, it) {
     if (!APP.revealed) h += answerBox('句子', true) + checkRow();
   } else if (c.type === 'D1') {
     var nd = Array.from(it.exz || '').filter(isCjk).length;
-    h += speedRow(c) + '<div class="muted small">' + nd + ' 字 · ' + L('听写整句', 'Write the whole sentence', 'Chép lại cả câu') + '</div>';
+    h += speedRow(c) + '<div class="muted small">' + nd + ' 字 · ' + (it.exam ? L('听写整段（不写"男/女"）', 'Write the whole dialogue (no speaker labels)', 'Chép lại cả đoạn (không cần ghi 男/女)') : L('听写整句', 'Write the whole sentence', 'Chép lại cả câu')) + '</div>';
     if (!APP.revealed) h += answerBox('句子', true) + checkRow();
+  } else if (c.type === 'L1') {
+    h += speedRow(c) + '<div class="muted small" style="margin-top:6px">' + L('听几遍，听懂了再看原文', 'Listen as often as you need, then check the script', 'Nghe vài lần cho hiểu rồi mới xem lời thoại') + '</div>' +
+      (it.src ? '<div class="small muted">' + esc(it.src) + '</div>' : '');
   } else if (c.type === 'R1') {
     h += speedRow(c) + '<div class="muted small">' + L('听后跟着说一遍', 'Listen, then say it', 'Nghe rồi nói lại cả câu') + '</div>';
     if (!APP.revealed) {
@@ -4008,11 +4055,19 @@ function rateFor(c) {
   return core.intervalDays(c) >= core.num('da_thuoc_khoang_on_ngay', 21) ? 1.1 : 0.95;
 }
 function speakAt(text, rate) { tts(text, rate || 0.85); }
+/** Play the current sentence-track card: the real recording when there is one (exam clips), else the browser voice. */
+function sayTrack(rate) {
+  var it = itemOf(APP.cur);
+  if (it.audio && APP.db.media[it.audio]) playMedia(it.audio, it.exz, it.exam ? Math.max(0.75, Math.min(1, rate || 1)) : rate);
+  else speakAt(it.exz, rate);
+}
 function speedRow(c) {
-  var r = rateFor(c);
-  return '<div class="row" style="justify-content:center"><button class="spk big" onclick="speakAt(itemOf(APP.cur).exz, rateFor(APP.cur))" title="听">🔊</button>' +
-    '<button class="btn small" onclick="speakSlow(itemOf(APP.cur).exz)">' + L('慢速', 'Slow', 'Đọc chậm') + '</button>' +
-    '<span class="small muted">×' + String(r).replace('.', UI.lang === 'vi' ? ',' : '.') + '</span></div>';
+  var r = rateFor(c), it = itemOf(c);
+  if (it.exam) r = Math.max(0.75, Math.min(1, r));
+  return '<div class="row" style="justify-content:center"><button class="spk big" onclick="sayTrack(rateFor(APP.cur))" title="听">' + (it.audio ? '▶' : '🔊') + '</button>' +
+    '<button class="btn small" onclick="sayTrack(0.75)">' + L('慢速', 'Slow', 'Đọc chậm') + '</button>' +
+    (it.audio ? '<button class="btn small" onclick="sayTrack(1)">' + L('正常', 'Normal', 'Tốc độ thật') + '</button></div>' :
+    '<span class="small muted">×' + String(r).replace('.', UI.lang === 'vi' ? ',' : '.') + '</span></div>');
 }
 // characters that sound alike (toneless pinyin), from the one-character words of the kho
 var CHAR_PY = null;
@@ -4078,6 +4133,18 @@ function gradeD1(typed, expected) {
 /** Back of a sentence card: the sentence first, then the new words in it, then the word card it came from. */
 function sentBack(c, it) {
   var core = APP.core;
+  if (it.exam) {                       // an exam listening clip: the script line by line
+    var he = '<div class="answer"><div class="script">' + it.lines.map(function (l, i) {
+      var m = String(l).match(/^\s*([^\s：:]{1,6})[：:]\s*(.*)$/), who = m ? m[1] : '', txt = m ? m[2] : l;
+      var pl = String(it.pyLines[i] || '').replace(/^\s*[^\s：:]{1,6}[：:]\s*/, '');
+      return '<div class="sc-line">' + (who ? '<span class="sc-who">' + esc(who) + '</span>' : '') +
+        '<div><div class="zh" style="font-size:21px;line-height:1.5">' + esc(txt) + '</div>' + (pl ? '<div>' + py(pl, true) + '</div>' : '') + '</div></div>';
+    }).join('') + '</div><div class="mean" style="white-space:pre-line">' + vt(it.vi) + '</div>' +
+      (it.note ? '<div class="small muted" style="margin-top:6px;white-space:pre-line">' + esc(it.note) + '</div>' : '') +
+      '<div class="row small" style="margin-top:6px;gap:4px"><button class="btn ghost" onclick="reportModal()">' + L('报错', 'Report', 'Báo sai') + '</button>' +
+      '<button class="btn ghost" onclick="suspendCur()">' + L('暂停', 'Suspend', 'Tạm dừng thẻ') + '</button></div>';
+    return he + '</div>';
+  }
   if (!core.senseById[c.item]) {      // a phrase from CÂU
     var hp = '<div class="answer"><div class="zh" style="font-size:24px;line-height:1.5">' + esc(it.zh) + ' ' + spk(it.zh) + '</div>' +
       '<div>' + py(it.py, true) + '</div><div class="mean">' + vt(it.vi) + '</div>' +
@@ -4887,6 +4954,7 @@ var SETTING_LABELS = {
   hay_quen_so_lan: 'Hay quên: số lần quên', hay_quen_so_ngay: 'Hay quên: trong bao nhiêu ngày',
   da_thuoc_khoang_on_ngay: 'Đã thuộc: khoảng ôn tối thiểu (ngày)', goi_y_mo_sau_ngay: 'Ưu tiên gợi ý mục chờ quá (ngày)',
   nhac_khong_mo_moi_ngay: 'Nhắc khi không mở mục mới quá (ngày)', nhac_muc_cho_qua_ngay: 'Nhắc khi mục chờ quá (ngày)',
+  moi_de_nghe_moi_ngay: 'Đoạn nghe đề thi mới mỗi ngày', de_nghe_chep_toi_da_chu: 'Nghe chép đoạn đề thi: tối đa số chữ',
   ngan_sach_nghe_noi_phut: 'Thời gian nghe nói mỗi ngày (phút)', giay_moi_the_cau: 'Số giây ước tính cho một thẻ câu',
   chu_de_tuan: 'Chủ đề tuần (tên nhóm/chủ đề, cách nhau dấu phẩy)',
   gio_bat_dau_ngay: 'Ngày học bắt đầu lúc (giờ sáng)', buoc_hoc: 'Bước học thẻ mới (vd 1m,10m — m phút, h giờ)', buoc_hoc_lai: 'Bước học lại khi quên (vd 3m)', so_ban_sao_luu: 'Số bản sao lưu giữ lại'
