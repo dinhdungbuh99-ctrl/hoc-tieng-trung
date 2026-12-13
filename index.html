@@ -2557,6 +2557,16 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     return null;
   };
 
+  /** Opened senses whose first card has not been introduced yet (the waiting list). */
+  Core.prototype.introBacklog = function () {
+    var self = this, ds = this.dayStart(new Date());
+    return this.db.senses.filter(function (s) {
+      if (!s.open) return false;
+      var cs = (self.cardsByItem[s.id] || []).filter(function (c) { return self.usable(c); });
+      return cs.length > 0 && !cs.some(function (c) { return c.state !== 'New'; });
+    }).length;
+  };
+
   Core.prototype.buildQueue = function (now) {
     now = now || new Date();
     var self = this, ds = this.dayStart(now), de = this.dayEnd(now);
@@ -2601,8 +2611,9 @@ var HanziWriter=function(){"use strict";var t,e,r;const i="undefined"==typeof wi
     var wordUsed = {};
     Object.keys(introSense).forEach(function (sid) { if (self.senseById[sid]) wordUsed[self.senseById[sid].w] = true; });
     var opened = this.db.senses.filter(function (s) { return s.open; });
+    // senses from a class lesson (Mã bài học) come first, so the teacher's words are learnt the same week
     opened.sort(function (a, b) {
-      return String(a.open).localeCompare(String(b.open)) || self.levelNum(a.lvl) - self.levelNum(b.lvl) ||
+      return ((b.lesson ? 1 : 0) - (a.lesson ? 1 : 0)) || String(a.open).localeCompare(String(b.open)) || self.levelNum(a.lvl) - self.levelNum(b.lvl) ||
         ((self.wordById[a.w] || {}).freq || 99999) - ((self.wordById[b.w] || {}).freq || 99999) || (a.ord - b.ord);
     });
     // handwriting (V4) cards have their own daily limit
@@ -3968,8 +3979,9 @@ var AUTO_OPEN_KEY = 'htt_auto_open';
 function autoOpenDaily() {
   var core = APP.core, db = APP.db;
   if (!core || !db || !core.phrasesOn || store(AUTO_OPEN_KEY) === db.today || APP.autoOpening) return;
-  var limit = Math.max(0, core.num('moi_nghia_moi_ngay', 10) - 2);
-  if (!limit) return;
+  // open only what can actually be learnt: subtract senses already opened but still waiting for their first card
+  var limit = Math.max(0, core.num('moi_nghia_moi_ngay', 10) - 2 - core.introBacklog());
+  if (!limit) { store(AUTO_OPEN_KEY, db.today); return; }
   var ids = core.pacing().candidates.map(function (s) { return s.id; });
   if (!ids.length) { store(AUTO_OPEN_KEY, db.today); return; }
   APP.autoOpening = true;
@@ -4018,10 +4030,43 @@ function sameSound(a, b) {
   return Object.keys(x).some(function (k) { return y[k]; });
 }
 /** D1: like V3, but a sentence written with only same-sound characters wrong counts as "almost" (heard right, wrote another character). */
+/** Arabic digits typed in dictation → Chinese numerals (300 → 三百, 1 → 一, 12 → 十二, 2.5 → 二点五). */
+function numToHan(str) {
+  var D = '零一二三四五六七八九';
+  function under1e4(n, lead) {
+    var u = ['', '十', '百', '千'], s = '', zero = false, digits = String(n).split('').map(Number), L = digits.length;
+    for (var i = 0; i < L; i++) {
+      var d = digits[i], pos = L - 1 - i;
+      if (d === 0) { zero = s !== ''; continue; }
+      if (zero) { s += '零'; zero = false; }
+      s += (d === 1 && pos === 1 && i === 0 && lead ? '' : D[d]) + u[pos];
+    }
+    return s;
+  }
+  function conv(n) {
+    if (n === 0) return '零';
+    if (n >= 1e8) return conv(Math.floor(n / 1e8)) + '亿' + (n % 1e8 ? (n % 1e8 < 1e7 ? '零' : '') + conv(n % 1e8).replace(/^一十/, '十') : '');
+    if (n >= 1e4) return under1e4(Math.floor(n / 1e4), true) + '万' + (n % 1e4 ? (n % 1e4 < 1000 ? '零' : '') + under1e4(n % 1e4, false) : '');
+    return under1e4(n, true);
+  }
+  return String(str || '').replace(/([0-9]),(?=[0-9]{3})/g, '$1').replace(/[0-9０-９]+(?:[.．][0-9０-９]+)?/g, function (m) {
+    m = m.replace(/[０-９．]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+    var parts = m.split('.'), n = parseInt(parts[0], 10);
+    if (parts[0].length > 1 && parts[0][0] === '0' || n > 999999999999) return parts[0].split('').map(function (d) { return D[+d]; }).join('');
+    var s = conv(n);
+    if (parts[1]) s += '点' + parts[1].split('').map(function (d) { return D[+d]; }).join('');
+    return s;
+  });
+}
 function gradeD1(typed, expected) {
-  var k = gradeDictation(typed, expected);
+  // digits count as their Chinese numeral, and 两 / 二 are interchangeable (两点 = 2点, 二十 = 20)
+  var t = numToHan(typed), ea = Array.from(String(expected || '')), ta = Array.from(t);
+  if (ta.length === ea.length) ta = ta.map(function (ch, i) { return (ch === '二' && ea[i] === '两') || (ch === '两' && ea[i] === '二') ? ea[i] : ch; });
+  else ta = ta.map(function (ch, i) { return ch === '二' && ea.indexOf('两') >= 0 && ea.indexOf('二') < 0 ? '两' : ch; });
+  var k = gradeDictation(ta.join(''), expected);
+  k.typed = typed;
   if (!k.ok && k.errors) {
-    var a = dictChars(expected), b = dictChars(typed);
+    var a = dictChars(expected), b = dictChars(ta.join(''));
     if (a.length === b.length) {
       var homo = 0, other = 0;
       for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) { if (sameSound(a[i], b[i])) homo++; else other++; }

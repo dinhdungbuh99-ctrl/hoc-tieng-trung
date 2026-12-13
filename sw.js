@@ -1,4 +1,4 @@
-// Học tiếng Trung — bản b2eeb8bddd
+// Học tiếng Trung — bản 7ff308b127
 var CACHE = 'htt-shell-v1';
 var SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', function (e) {
